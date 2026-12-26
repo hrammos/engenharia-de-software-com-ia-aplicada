@@ -1,5 +1,89 @@
 import tf from "@tensorflow/tfjs-node";
 
+async function trainModel(inputXs, outputYs) {
+  const model = tf.sequential();
+
+  /**
+   * Primeira camada da rede:
+   * entrada de 7 posições (idade normalizada + 3 cores + 3 localizaçãos)
+   * 
+   * 80 neurônios = pouca base de treino
+   * quanto mais neurônios, mais complexidade a rede pode aprender
+   * e consequentemente, mais processamento ela vai usar
+   * 
+   * A ReLU (Rectified Linear Unit) age como um filto:
+   * É como se ela deixasse somente os dados interessantes seguirem viagem na rede.
+   * Se a informação chegou nesse neurônic é positiva, passa pra frente!
+   * Se for zero ou negativa, pode jogar fora, não vai servir para nada.
+   */
+
+  model.add(tf.layers.dense({ inputShape: [7], units: 80, activation: "relu" }))
+
+  /**
+   * Saída: 3 neurônicos
+   * um para cada categoria (premium, medium, basic)
+   * 
+   * Activation: softmax normaliza a saída em probablidades,
+   */
+
+  model.add(tf.layers.dense({ units: 3, activation: "softmax" }));
+
+  /**
+   * Compilando o modelo:
+   * Optimizer Adam (Adaptive Moment Estimation) é um treinador pessoal moderno para redes neurais.
+   * Ajusta os pesos de forma eficiente e inteligente.
+   * Aprender com histórico de erros e acertos.
+   * 
+   * Loss: categoricalCrossentropy
+   * Ele compara o que o modelo "acha" (os scores de cada categoria) com a resposta certa
+   * A categoria premium será sempre [1, 0, 0]
+   * 
+   * Quanto mais distante de previsão do moldeo da resposta correta, maior o erro. (loss)
+   * 
+   * Exemplo clássico: classificação de imagens, recomendação, categorização de usuários.
+   * Qualquer coisa em que a resposta é "apenas um entre várias possíveis"
+   */
+
+  model.compile({ optimizer: "adam", loss: "categoricalCrossentropy", metrics: ["accuracy"] });
+
+
+  /**
+   * Treinamento do modelo:
+   * 
+   */
+
+  await model.fit(
+    inputXs, 
+    outputYs, 
+    {
+      verbose: 0, // 0 = sem log, 1 = log de cada época, 2 = log resumido
+      epochs: 100, // Quantas vezes o modelo vai ver os dados de treino
+      shuffle: true, // Embaralha os dados a cada época para evitar viés
+      callbacks: {
+        // onEpochEnd: (epoch, log) => console.log(`Epoch ${epoch}: loss = ${log.loss}`)
+      }
+    }
+  );
+
+  return model;
+}
+
+async function predict(model, pessoa) {
+  // transformar o array js em tensor (tfjs)
+  const tfInput = tf.tensor2d(pessoa);
+  
+  // fazer a previsão (output será um vetor de 3 probabilidades)
+  const prediction = model.predict(tfInput);
+
+  const predictionArray = await prediction.array();
+  // console.log("Probabilidades de cada categoria:", predictionArray[0]);
+
+  return predictionArray[0].map((probabilidade, index) => ({
+    prob: probabilidade,
+    index: index,
+  }));
+};
+
 // Exemplo de pessoas para treino (cada pessoa com idade, cor e localização)
 // const pessoas = [
 //     { nome: "Erick", idade: 30, cor: "azul", localizacao: "São Paulo" },
@@ -36,5 +120,36 @@ const tensorLabels = [
 const inputXs = tf.tensor2d(tensorPessoasNormalizado);
 const outputYs = tf.tensor2d(tensorLabels);
 
-inputXs.print();
-outputYs.print();
+/** Quanto mais dado melhor!
+ * Assim o algoritmo consegue entender melhor os padrões complexos dos dados
+ */ 
+const model = await trainModel(inputXs, outputYs);
+
+
+const pessoa = { nome: "zé", idade: 28, cor: "verde",  localizacao: "Curitiba" };
+
+/**
+ * Normalizando a idedade da nova pessoa usando o mesmo padrão do treino
+ * Exemplo: idade_min = 25, idade_max = 40, então (28 - 25) / (40 - 25) = 0.2
+ */
+
+const pessoaTensorNormalizado = [
+  [
+    0.2, // idade normalizada
+    1,   // azul
+    0,   // vermelho
+    0,   // verde
+    0,   // São Paulo
+    1,   // Rio
+    0    // Curitiba
+  ]
+]
+
+const predictions = await predict(model, pessoaTensorNormalizado);
+
+const results = predictions
+  .sort((a, b) => b.prob - a.prob)
+  .map((prediction) => `${labelsNomes[prediction.index]} (${prediction.prob.toFixed(2)}%)`)
+  .join('\n'); ;
+
+console.log(results);
